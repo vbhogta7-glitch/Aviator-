@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Aviator-style Demo (Non-gambling) — Single File</title>
+  <style>
+    :root{font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial;}
+    body{display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0f172a;color:#e6eef8;margin:0}
+    .card{width:420px;background:linear-gradient(180deg,#061028 0%,#0b1b33 100%);border-radius:12px;padding:20px;box-shadow:0 10px 30px rgba(2,6,23,0.7)}
+    h1{font-size:20px;margin:0 0 10px}
+    .screen{height:150px;background:rgba(255,255,255,0.03);border-radius:8px;padding:12px;display:flex;flex-direction:column;justify-content:center;align-items:center;margin-bottom:12px}
+    .mult{font-size:38px;font-weight:700}
+    .controls{display:flex;gap:8px;margin-bottom:8px}
+    input[type=number]{width:120px;padding:8px;border-radius:8px;border:none;background:#071633;color:#dff;outline:2px solid transparent}
+    button{padding:10px 12px;border-radius:8px;border:none;background:#06b6d4;color:#012;cursor:pointer;font-weight:600}
+    button.secondary{background:#334155;color:#e6eef8}
+    .log{height:90px;overflow:auto;background:rgba(255,255,255,0.02);border-radius:8px;padding:8px;font-size:13px}
+    .muted{color:#9fb0c9;font-size:13px}
+    .warning{color:#ffd1c1;font-size:13px;margin-top:8px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Aviator-style Demo (client-side only)</h1>
+    <div class="screen">
+      <div class="muted">Multiplier</div>
+      <div id="mult" class="mult">1.00x</div>
+    </div>
+
+    <div class="controls">
+      <input id="bet" type="number" min="1" value="10" />
+      <input id="auto" type="number" min="1" value="2" />
+      <button id="place">Place Bet</button>
+      <button id="start" class="secondary">Start Round</button>
+    </div>
+
+    <div class="log" id="log"></div>
+    <div class="warning">This is a demonstration (not real money). Do not use for gambling.</div>
+  </div>
+
+<script>
+// Simple aviator-like demo. Client-side only for learning/branding/demo purposes.
+const multEl = document.getElementById('mult');
+const logEl = document.getElementById('log');
+const startBtn = document.getElementById('start');
+const placeBtn = document.getElementById('place');
+const betInput = document.getElementById('bet');
+const autoInput = document.getElementById('auto');
+
+let players = [];
+let running = false;
+let currentMultiplier = 1;
+let crashMultiplier = 1;
+let intervalId = null;
+
+function log(msg){
+  const p = document.createElement('div');
+  p.textContent = msg;
+  logEl.prepend(p);
+}
+
+// Provably-fair-style seed generation (client-side demo only)
+function generateCrashMultiplier(){
+  // Use cryptographic RNG to get a uniform number in (0,1)
+  const r = crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+  // Transform into a crash multiplier distribution that tends to produce low values but sometimes high ones.
+  // This is only for demo — real platforms use careful provably-fair formulas on the server.
+  const crash = Math.max(1.0, Math.pow(2, r * 7)); // range roughly 1x to 128x
+  return Math.round(crash * 100) / 100; // 2 decimal places
+}
+
+function resetRound(){
+  running = false;
+  currentMultiplier = 1.0;
+  crashMultiplier = generateCrashMultiplier();
+  multEl.textContent = currentMultiplier.toFixed(2) + 'x';
+  startBtn.textContent = 'Start Round';
+  clearInterval(intervalId);
+}
+
+function startRound(){
+  if(running) return;
+  running = true;
+  startBtn.textContent = 'Running... (Click to stop early)';
+  // reveal crash only at the start (server would reveal later)
+  log('New round — crash will be at ' + crashMultiplier + 'x (hidden in real systems)');
+
+  // accelerate multiplier over time — exponential growth for visual effect
+  const start = performance.now();
+  const duration = 20000; // safety cap
+  intervalId = setInterval(()=>{
+    // simple model: multiplier grows exponentially with time
+    const t = (performance.now() - start) / 1000;
+    currentMultiplier = Math.pow(1.07, t * 5); // tuned for nice growth speed
+    multEl.textContent = currentMultiplier.toFixed(2) + 'x';
+
+    // check crash
+    if(currentMultiplier >= crashMultiplier){
+      // crash!
+      multEl.textContent = crashMultiplier.toFixed(2) + 'x ⚠️ CRASHED';
+      log('Round crashed at ' + crashMultiplier + 'x');
+      // settle players
+      settlePlayers();
+      resetRound();
+    }
+  }, 50);
+}
+
+function settlePlayers(){
+  for(const p of players){
+    if(!p.cashto){
+      // player didn't cash out — lost bet
+      log(p.name + ' lost ₹' + p.bet);
+    } else {
+      const payout = Math.round(p.bet * p.cashto * 100) / 100;
+      log(p.name + ' cashed out at ' + p.cashto.toFixed(2) + 'x → payout ₹' + payout);
+    }
+  }
+  players = [];
+}
+
+startBtn.addEventListener('click', ()=>{
+  if(!running) startRound();
+  else {
+    // stop early — simulate a host stopping the round (not realistic)
+    log('Round stopped by host. Settling...');
+    clearInterval(intervalId);
+    settlePlayers();
+    resetRound();
+  }
+});
+
+placeBtn.addEventListener('click', ()=>{
+  const bet = Number(betInput.value) || 0;
+  if(bet <= 0) return alert('Enter a bet amount > 0');
+  const player = {name: 'You', bet, cashto: null};
+  players.push(player);
+  log('Placed bet ₹' + bet);
+});
+
+// Simple UI: automatically cash out the single player when multiplier reaches autoInput value
+setInterval(()=>{
+  if(!running || players.length === 0) return;
+  const target = Number(autoInput.value) || 0;
+  for(const p of players){
+    if(!p.cashto && currentMultiplier >= target){
+      p.cashto = Math.min(currentMultiplier, crashMultiplier);
+      log(p.name + ' auto-cashed out at ' + p.cashto.toFixed(2) + 'x');
+    }
+  }
+}, 100);
+
+// initialize
+resetRound();
+log('Demo ready — place a bet and start the round. This is client-side only.');
+</script>
+</body>
+</html>
